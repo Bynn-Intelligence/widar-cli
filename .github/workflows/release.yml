@@ -1,0 +1,68 @@
+# Releases the version a v* tag names, once its tests and checks pass.
+name: Release the CLI
+
+on:
+  push:
+    tags: ['v*']
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+jobs:
+  release:
+    if: github.event.repository.visibility == 'public'
+    runs-on: ubuntu-latest
+    environment: cli-release
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5
+        with:
+          go-version-file: go.mod
+      - id: version
+        name: The tag, the version and main
+        run: |
+          VERSION="${GITHUB_REF_NAME#v}"
+          [[ "$VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || { echo "::error::$GITHUB_REF_NAME is not vX.Y.Z"; exit 1; }
+          [ "$(cat VERSION)" = "$VERSION" ] || { echo "::error::VERSION does not say $VERSION"; exit 1; }
+          git merge-base --is-ancestor "$GITHUB_SHA" origin/main || { echo "::error::$GITHUB_REF_NAME is not on main"; exit 1; }
+          echo "version=$VERSION" >> "$GITHUB_OUTPUT"
+      - run: go vet ./...
+      - run: go test -count=1 ./...
+      - name: Nothing new in the tree
+        run: |
+          if [ -n "$(git status --porcelain)" ]; then
+            git status --porcelain
+            echo "::error::files appeared in the tree during the build"
+            exit 1
+          fi
+      - name: The files to publish and the commit messages, checked
+        run: python3 .github/scripts/check_names.py --commits --tracked
+        env:
+          WIDAR_NAME_CHECK_WORDS: ${{ secrets.WIDAR_NAME_CHECK_WORDS }}
+      # a token that lasts an hour, for the Homebrew tap and the Scoop bucket only
+      - id: app
+        uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0
+        with:
+          client-id: ${{ vars.WIDAR_RELEASE_APP_CLIENT_ID }}
+          private-key: ${{ secrets.WIDAR_RELEASE_APP_PRIVATE_KEY }}
+          owner: Bynn-Intelligence
+          repositories: homebrew-bynn,scoop-bynn
+          permission-contents: write
+      # the binaries, their checksums, the GitHub release, the cask and the Scoop manifest
+      - uses: goreleaser/goreleaser-action@a4f02ab5355a589de60d917a659ce617ed19b3de # v7.3.0
+        with:
+          distribution: goreleaser
+          version: '~> v2'
+          args: release --clean
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+          TAP_TOKEN: ${{ steps.app.outputs.token }}

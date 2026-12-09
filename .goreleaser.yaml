@@ -1,0 +1,58 @@
+version: 2
+project_name: widar
+builds:
+  - main: ./cmd/widar
+    binary: widar
+    env: [CGO_ENABLED=0]
+    goos: [darwin, linux, windows]
+    goarch: [amd64, arm64]
+    flags: [-trimpath]
+    ldflags:
+      - -s -w
+      - -X github.com/Bynn-Intelligence/widar-cli/internal/buildinfo.Version={{.Version}}
+      - -X github.com/Bynn-Intelligence/widar-cli/internal/buildinfo.Commit={{.ShortCommit}}
+      - -X github.com/Bynn-Intelligence/widar-cli/internal/buildinfo.Date={{.Date}}
+archives:
+  - formats: [tar.gz]
+    files: [LICENSE, README.md, CHANGELOG.md]
+    format_overrides:
+      - goos: windows
+        formats: [zip]
+checksum:
+  name_template: checksums.txt
+changelog:
+  disable: true
+release:
+  github:
+    owner: Bynn-Intelligence
+    name: widar-cli
+  footer: |
+    Install: `brew install --cask bynn-intelligence/bynn/widar`, the install script in this repository, or `scoop install widar`.
+homebrew_casks:
+  - name: widar
+    repository:
+      owner: Bynn-Intelligence
+      name: homebrew-bynn
+      token: "{{ .Env.TAP_TOKEN }}"
+    directory: Casks
+    description: widar from your terminal, a script or a pipeline
+    homepage: https://widar.com/docs/cli
+    license: Apache-2.0
+    commit_msg_template: "widar {{ .Tag }}"
+    hooks:
+      post:
+        # the binary is not notarized: without this, macOS refuses to run it
+        install: |
+          if OS.mac?
+            system_command "/usr/bin/xattr", args: ["-dr", "com.apple.quarantine", "#{staged_path}/widar"]
+          end
+scoops:
+  - name: widar
+    repository:
+      owner: Bynn-Intelligence
+      name: scoop-bynn
+      token: "{{ .Env.TAP_TOKEN }}"
+    description: widar from your terminal, a script or a pipeline
+    homepage: https://widar.com/docs/cli
+    license: Apache-2.0
+    commit_msg_template: "widar {{ .Tag }}"
