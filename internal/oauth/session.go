@@ -14,7 +14,7 @@ import (
 	"regexp"
 	"time"
 
-	"github.com/zalando/go-keyring"
+	"github.com/Bynn-Intelligence/widar-cli/internal/keychain"
 )
 
 // Session is a stored sign-in: the connection's tokens and what the access
@@ -103,25 +103,34 @@ type Store interface {
 	Where() string
 }
 
-const service = "widar-cli"
-
 // DefaultStore is the system's keychain, or with WIDAR_NO_KEYCHAIN set a
 // file only this user may read (mode 0600) in the user's configuration
-// folder.
-func DefaultStore() Store {
-	if os.Getenv("WIDAR_NO_KEYCHAIN") != "" {
+// folder. WIDAR_NO_KEYCHAIN is read at each use.
+func DefaultStore() Store { return defaultStore{} }
+
+type defaultStore struct{}
+
+func (defaultStore) store() Store {
+	if keychain.Off() {
 		return FileStore{Dir: configDir()}
 	}
-	return keychain{}
+	return keychainStore{}
 }
 
-type keychain struct{}
+func (d defaultStore) Load(profile string) (*Session, error) { return d.store().Load(profile) }
+func (d defaultStore) Save(profile string, s *Session) error { return d.store().Save(profile, s) }
+func (d defaultStore) Delete(profile string) error           { return d.store().Delete(profile) }
+func (d defaultStore) Where() string                         { return d.store().Where() }
 
-func (keychain) account(profile string) string { return profile + "/login" }
+// keychainStore keeps the sign-in in the system's keychain. One that
+// cannot be reached answers an error wrapping keychain.ErrUnavailable.
+type keychainStore struct{}
 
-func (k keychain) Load(profile string) (*Session, error) {
-	raw, err := keyring.Get(service, k.account(profile))
-	if errors.Is(err, keyring.ErrNotFound) {
+func (keychainStore) account(profile string) string { return profile + "/login" }
+
+func (k keychainStore) Load(profile string) (*Session, error) {
+	raw, err := keychain.Get(k.account(profile))
+	if errors.Is(err, keychain.ErrNotFound) {
 		return nil, ErrNone
 	}
 	if err != nil {
@@ -134,23 +143,23 @@ func (k keychain) Load(profile string) (*Session, error) {
 	return &s, nil
 }
 
-func (k keychain) Save(profile string, s *Session) error {
+func (k keychainStore) Save(profile string, s *Session) error {
 	raw, err := json.Marshal(s)
 	if err != nil {
 		return err
 	}
-	return keyring.Set(service, k.account(profile), string(raw))
+	return keychain.Set(k.account(profile), string(raw))
 }
 
-func (k keychain) Delete(profile string) error {
-	err := keyring.Delete(service, k.account(profile))
-	if errors.Is(err, keyring.ErrNotFound) {
+func (k keychainStore) Delete(profile string) error {
+	err := keychain.Delete(k.account(profile))
+	if errors.Is(err, keychain.ErrNotFound) {
 		return ErrNone
 	}
 	return err
 }
 
-func (keychain) Where() string { return "keychain" }
+func (keychainStore) Where() string { return "keychain" }
 
 // FileStore keeps each profile's sign-in in its own file, mode 0600.
 type FileStore struct{ Dir string }

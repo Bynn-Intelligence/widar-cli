@@ -26,8 +26,12 @@ func configureOp(c *cobra.Command, op spec.Op, g *globals.Globals) {
 	c.Long = fmt.Sprintf("%s: %s %s. Its parameters go in --data as one JSON object.", op.Summary, op.Method, op.Path)
 	c.Args = cobra.ExactArgs(len(op.PathParams))
 	c.Flags().String("data", "", "the call's parameters as a JSON object, or @file.json")
+	need := globals.KeyRequired
+	if op.Public {
+		need = globals.NoKey
+	}
 	c.RunE = func(cmd *cobra.Command, args []string) error {
-		client, err := g.Client()
+		client, err := g.ClientFor(need)
 		if err != nil {
 			return err
 		}
@@ -40,7 +44,7 @@ func configureOp(c *cobra.Command, op spec.Op, g *globals.Globals) {
 			ctx = context.Background()
 		}
 		if _, known := widar.Operations[op.ID]; !known {
-			res, err := raw(ctx, g, op.Method, op.Path, args, values)
+			res, err := raw(ctx, g, need, op.Method, op.Path, args, values)
 			if err != nil {
 				return show(cmd, err)
 			}

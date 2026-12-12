@@ -24,7 +24,8 @@ func New(g *globals.Globals) *cobra.Command {
 		Short: "Fetch the API's current operations",
 		Args:  cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
-			client, err := g.Client()
+			// the API's document takes no key
+			client, err := g.ClientFor(globals.NoKey)
 			if err != nil {
 				return err
 			}

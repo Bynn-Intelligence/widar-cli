@@ -18,6 +18,7 @@ import (
 
 	keys "github.com/Bynn-Intelligence/widar-cli/internal/auth"
 	"github.com/Bynn-Intelligence/widar-cli/internal/cmd/globals"
+	"github.com/Bynn-Intelligence/widar-cli/internal/keychain"
 	"github.com/Bynn-Intelligence/widar-cli/internal/oauth"
 	"github.com/Bynn-Intelligence/widar-cli/internal/output"
 )
@@ -75,6 +76,9 @@ func signIn(cmd *cobra.Command, g *globals.Globals, site string, noBrowser bool)
 	s := oauth.NewSession(site, t, time.Now())
 	if err := keys.Sessions.Save(g.Profile, s); err != nil {
 		_ = oauth.Revoke(cmd.Context(), nil, site, t.RefreshToken)
+		if errors.Is(err, keychain.ErrUnavailable) {
+			return fmt.Errorf("the sign-in was not stored: %w; set WIDAR_NO_KEYCHAIN=1 and run widar login again to keep it in a file only you may read", err)
+		}
 		return fmt.Errorf("the sign-in was not stored: %w", err)
 	}
 	return output.Value(cmd.OutOrStdout(), map[string]any{
@@ -117,7 +121,7 @@ func status(g *globals.Globals) *cobra.Command {
 		Short: "Show what the CLI calls widar with, and where it came from",
 		Args:  cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
-			cred, from, err := g.Credential(cmd.Context())
+			cred, from, err := g.CredentialFor(cmd.Context(), globals.KeyOptional)
 			if err != nil {
 				return err
 			}
@@ -175,6 +179,7 @@ func Logout(g *globals.Globals, use string) *cobra.Command {
 		Args:  cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			out := map[string]any{"profile": g.Profile, "signed_out": false, "removed": false}
+			// a keychain that cannot be reached holds nothing to remove
 			if s, err := keys.Sessions.Load(g.Profile); err == nil {
 				// the server forgets the connection first; the copy here goes either way
 				if err := oauth.Revoke(cmd.Context(), &http.Client{Timeout: 15 * time.Second}, s.Site, s.RefreshToken); err != nil {
@@ -184,11 +189,11 @@ func Logout(g *globals.Globals, use string) *cobra.Command {
 					return err
 				}
 				out["signed_out"] = true
-			} else if !errors.Is(err, oauth.ErrNone) {
+			} else if !errors.Is(err, oauth.ErrNone) && !errors.Is(err, keychain.ErrUnavailable) {
 				return err
 			}
 			err := keys.Delete(g.Profile)
-			if err != nil && !errors.Is(err, keys.ErrNotFound) {
+			if err != nil && !errors.Is(err, keys.ErrNotFound) && !errors.Is(err, keychain.ErrUnavailable) {
 				return err
 			}
 			out["removed"] = err == nil

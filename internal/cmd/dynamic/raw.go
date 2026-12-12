@@ -17,13 +17,14 @@ import (
 
 // Raw sends one call by its method and path, for `widar api` and for an
 // operation newer than this release's SDK. A 2xx answer's body is returned;
-// any other is an error holding the API's body.
+// any other is an error holding the API's body. The route may be one that
+// takes no key, so a keychain that cannot be reached holds none.
 func Raw(ctx context.Context, g *globals.Globals, method, path string, values map[string]any) ([]byte, error) {
-	return raw(ctx, g, method, path, nil, values)
+	return raw(ctx, g, globals.KeyOptional, method, path, nil, values)
 }
 
-func raw(ctx context.Context, g *globals.Globals, method, template string, args []string, values map[string]any) ([]byte, error) {
-	client, err := g.Client()
+func raw(ctx context.Context, g *globals.Globals, need globals.Need, method, template string, args []string, values map[string]any) ([]byte, error) {
+	client, err := g.ClientFor(need)
 	if err != nil {
 		return nil, err
 	}
@@ -71,7 +72,7 @@ func raw(ctx context.Context, g *globals.Globals, method, template string, args 
 	if err != nil {
 		return nil, redact.Error(err)
 	}
-	key, _, err := g.Credential(ctx)
+	key, _, err := g.CredentialFor(ctx, need)
 	if err != nil {
 		return nil, err
 	}

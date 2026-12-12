@@ -15,6 +15,7 @@ import (
 
 	"github.com/Bynn-Intelligence/widar-cli/internal/auth"
 	"github.com/Bynn-Intelligence/widar-cli/internal/buildinfo"
+	"github.com/Bynn-Intelligence/widar-cli/internal/keychain"
 	"github.com/Bynn-Intelligence/widar-cli/internal/redact"
 )
 
@@ -35,11 +36,43 @@ type Globals struct {
 	err    error
 }
 
-// Credential is what the calls are made with (auth.Resolve), looked up
-// once a process, so a sign-in is renewed at most once.
+// Need is how a call uses a credential.
+type Need int
+
+const (
+	// KeyRequired is a call that needs a key or a sign-in.
+	KeyRequired Need = iota
+	// KeyOptional is a call that works with or without one (credit buy,
+	// widar api): a keychain that cannot be reached holds none.
+	KeyOptional
+	// NoKey is a call that takes no key (a verify page check): the sign-in
+	// and the keychain are never opened, and only a key in the
+	// environment, which the SDK reads anyway, is sent.
+	NoKey
+)
+
+// Credential is what a call that needs one is made with (auth.Resolve),
+// looked up once a process, so a sign-in is renewed at most once. With
+// none found because the keychain cannot be reached, the error says how to
+// give one.
 func (g *Globals) Credential(ctx context.Context) (string, auth.Source, error) {
 	g.once.Do(func() { g.cred, g.source, g.err = auth.Resolve(ctx, g.Profile) })
 	return g.cred, g.source, g.err
+}
+
+// CredentialFor is what a call with that need is made with.
+func (g *Globals) CredentialFor(ctx context.Context, need Need) (string, auth.Source, error) {
+	if need == NoKey {
+		if k := auth.Environment(); k != "" {
+			return k, auth.FromEnv, nil
+		}
+		return "", auth.FromNone, nil
+	}
+	cred, from, err := g.Credential(ctx)
+	if need == KeyOptional && errors.Is(err, keychain.ErrUnavailable) {
+		return "", auth.FromNone, nil
+	}
+	return cred, from, err
 }
 
 // IsKey reports whether a credential is a workspace's key (its mode its
@@ -74,10 +107,13 @@ func (g *Globals) ModeHeader(cred string) (string, error) {
 	return "", fmt.Errorf("--mode is live or test, not %q", m)
 }
 
-// Client makes the SDK's client: the credential from the environment, the
-// sign-in or the keychain, never from a flag.
-func (g *Globals) Client() (*widar.Client, error) {
-	cred, _, err := g.Credential(context.Background())
+// Client makes the SDK's client for a call that needs a credential.
+func (g *Globals) Client() (*widar.Client, error) { return g.ClientFor(KeyRequired) }
+
+// ClientFor makes the SDK's client: the credential from the environment, the
+// sign-in or the keychain as the call's need allows, never from a flag.
+func (g *Globals) ClientFor(need Need) (*widar.Client, error) {
+	cred, _, err := g.CredentialFor(context.Background(), need)
 	if err != nil {
 		return nil, err
 	}
@@ -105,7 +141,7 @@ func (g *Globals) Client() (*widar.Client, error) {
 		// the SDK quotes a base URL it refuses: its user, password and
 		// query are cut, or the address withheld when it does not parse
 		err = redact.Error(err)
-		if cred == "" {
+		if cred == "" && need != NoKey {
 			return nil, errors.Join(err, errors.New("sign in with widar login, or set WIDAR_API_KEY"))
 		}
 		return nil, err

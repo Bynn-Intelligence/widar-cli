@@ -165,7 +165,7 @@ func buy(cmd *cobra.Command, e *spec.Entry, g *globals.Globals) error {
 	if body != nil {
 		req.Header.Set("Content-Type", "application/json")
 	}
-	key, _, err := g.Credential(ctx)
+	key, _, err := g.CredentialFor(ctx, globals.KeyOptional)
 	if err != nil {
 		return err
 	}

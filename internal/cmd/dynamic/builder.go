@@ -778,10 +778,6 @@ func send(ctx context.Context, client *widar.Client, c *call, extra ...widar.Cal
 }
 
 func run(cmd *cobra.Command, args []string, e *spec.Entry, flags []param, g *globals.Globals) error {
-	client, err := g.Client()
-	if err != nil {
-		return err
-	}
 	ctx := cmd.Context()
 	if ctx == nil {
 		ctx = context.Background()
@@ -791,6 +787,10 @@ func run(cmd *cobra.Command, args []string, e *spec.Entry, flags []param, g *glo
 		return err
 	}
 	own, rest := split(e, args)
+	client, err := g.ClientFor(needOf(e, values, rest))
+	if err != nil {
+		return err
+	}
 	switch {
 	case contains(e.CLI.FromFile, "files"):
 		return uploadFiles(ctx, cmd, client, rest, values)
@@ -847,6 +847,26 @@ func run(cmd *cobra.Command, args []string, e *spec.Entry, flags []param, g *glo
 		}
 	}
 	return write(cmd, e, res)
+}
+
+// needOf is how the entry's call uses a credential: none for a route that
+// takes no key (its own, or its alternate when that route's parameter is
+// given), so the keychain is never opened for it.
+func needOf(e *spec.Entry, values map[string]any, rest []string) globals.Need {
+	if e.Caller == "public" {
+		return globals.NoKey
+	}
+	a := e.API.Alternate
+	if a == nil || a.Caller != "public" {
+		return globals.KeyRequired
+	}
+	if v, given := values[a.Param]; given && v != nil && fmt.Sprint(v) != "" {
+		return globals.NoKey
+	}
+	if alternateArg(e) && len(rest) > 0 {
+		return globals.NoKey
+	}
+	return globals.KeyRequired
 }
 
 // fromFile fills the parameters an entry reads from its file: its name,
